@@ -395,7 +395,7 @@ def render_funding_summary(root: Path, entries: list[JournalEntry]) -> str:
     if len(fund_records) != 1:
         raise ValueError("funding schedule metadata is missing or ambiguous")
 
-    _, fund_body = fund_records[0]
+    fund_path, fund_body = fund_records[0]
     totals = fund_body["totals"]
     schedule = fund_body["milestones"]
     allocated_usdcx = totals.get("usdcxBaseUnits")
@@ -404,6 +404,8 @@ def render_funding_summary(root: Path, entries: list[JournalEntry]) -> str:
         raise ValueError("funding totals are not valid base-unit integers")
 
     milestone_amounts: dict[str, tuple[int, int]] = {}
+    milestone_titles: dict[str, str] = {}
+    paused_at_funding: set[str] = set()
     for milestone in schedule:
         if not isinstance(milestone, dict):
             raise ValueError("funding schedule contains an unsupported milestone")
@@ -418,6 +420,10 @@ def render_funding_summary(root: Path, entries: list[JournalEntry]) -> str:
         ):
             raise ValueError("funding schedule has invalid or duplicate milestone values")
         milestone_amounts[milestone_id] = (usdcx, ada)
+        title = milestone.get("description")
+        milestone_titles[milestone_id] = title.strip() if isinstance(title, str) else ""
+        if milestone.get("status") == "Paused":
+            paused_at_funding.add(milestone_id)
 
     if (
         sum(value[0] for value in milestone_amounts.values()) != allocated_usdcx
@@ -434,12 +440,10 @@ def render_funding_summary(root: Path, entries: list[JournalEntry]) -> str:
     if unsupported_actions:
         raise ValueError("later schedule changes, reorganizations, or sweeps need reconciliation")
 
-    claim_entries: dict[str, int] = {}
+    claim_entries: dict[str, list[JournalEntry]] = {}
     for entry in entries:
         if entry.action.casefold().replace(" ", "-") == "milestone-claim":
-            claim_entries[entry.entry_date.isoformat()] = (
-                claim_entries.get(entry.entry_date.isoformat(), 0) + 1
-            )
+            claim_entries.setdefault(entry.entry_date.isoformat(), []).append(entry)
 
     withdrawal_documents: dict[str, list[dict[str, object]]] = {}
     for path, body in metadata_documents:
@@ -450,17 +454,26 @@ def render_funding_summary(root: Path, entries: list[JournalEntry]) -> str:
             withdrawal_documents.setdefault(date_match.group(1), []).append(body)
 
     if set(claim_entries) != set(withdrawal_documents) or any(
-        claim_entries[day] != len(withdrawal_documents[day]) for day in claim_entries
+        len(claim_entries[day]) != len(withdrawal_documents[day]) for day in claim_entries
     ):
         raise ValueError("milestone claims and withdrawal metadata do not match")
 
     claimed_ids: list[str] = []
-    for bodies in withdrawal_documents.values():
+    claim_links: dict[str, str] = {}
+    for day, bodies in withdrawal_documents.items():
         for body in bodies:
             claimed = body.get("milestones")
             if not isinstance(claimed, dict):
                 raise ValueError("withdrawal metadata has no milestone list")
             claimed_ids.extend(claimed.keys())
+            # Metadata does not identify the journal file if multiple claims share a date.
+            day_entries = claim_entries[day]
+            link = (
+                github_file_url(f"journal/{day_entries[0].path.name}")
+                if len(day_entries) == 1
+                else f"{REPOSITORY}/tree/main/journal"
+            )
+            claim_links.update(dict.fromkeys(claimed, link))
 
     if len(claimed_ids) != len(set(claimed_ids)) or any(
         milestone_id not in milestone_amounts for milestone_id in claimed_ids
@@ -480,7 +493,11 @@ def render_funding_summary(root: Path, entries: list[JournalEntry]) -> str:
         claimed_milestone_count=len(claimed_ids),
         milestone_count=len(milestone_amounts),
     )
-    return funding_cards(summary)
+    return funding_cards(
+        summary, milestone_amounts, milestone_titles, paused_at_funding,
+        claim_links, fund_path.relative_to(root).as_posix(),
+        max(claim_entries, default=None),
+    )
 
 
 def format_units(base_units: int, places: int = 2) -> str:
@@ -490,23 +507,86 @@ def format_units(base_units: int, places: int = 2) -> str:
     return f"{value:,.{places}f}"
 
 
-def funding_cards(summary: FundingSummary) -> str:
-    remaining_usdcx = summary.allocated_usdcx - summary.claimed_usdcx
-    remaining_ada = summary.allocated_ada - summary.claimed_ada
+def funding_cards(
+    summary: FundingSummary,
+    amounts: dict[str, tuple[int, int]],
+    titles: dict[str, str],
+    paused_at_funding: set[str],
+    claim_links: dict[str, str],
+    funding_path: str,
+    last_claim: str | None,
+) -> str:
+    def bar(currency: str, allocated: int, claimed: int, places: int) -> str:
+        percent = (Decimal(claimed) * 100 / Decimal(allocated)) if allocated else Decimal(0)
+        return (
+            f'<div class="fund-row"><h4>{currency}</h4>'
+            '<div class="fund-meter" aria-hidden="true">'
+            f'<span style="width:{percent:.2f}%"></span></div>'
+            '<div class="fund-amounts">'
+            f'<span><strong>{format_units(claimed, places)} {currency}</strong> claimed</span>'
+            f'<span><strong>{format_units(allocated - claimed, places)} {currency}</strong> unclaimed</span>'
+            '</div></div>'
+        )
+
+    rows = []
+    unclaimed_paused = paused_at_funding.difference(claim_links)
+    for milestone_id, (usdcx, ada) in amounts.items():
+        label = html.escape(milestone_id)
+        description = html.escape(titles[milestone_id])
+        parts = []
+        if usdcx:
+            parts.append(f"{format_units(usdcx)} USDCx")
+        if ada:
+            parts.append(f"{format_units(ada, 0)} ADA")
+        allocation = "<br>+ ".join(parts) or "None"
+        if milestone_id in claim_links:
+            link = html.escape(claim_links[milestone_id], quote=True)
+            status = (
+                f'<a class="milestone-status claimed" href="{link}" '
+                f'aria-label="Claimed: source record for {label}">Claimed</a>'
+            )
+        elif milestone_id in unclaimed_paused:
+            status = '<span class="milestone-status paused">Unclaimed · Paused at funding</span>'
+        else:
+            status = '<span class="milestone-status">Unclaimed</span>'
+        rows.append(
+            f'<tr data-milestone="{label}"><th scope="row"><span class="milestone-id">{label}</span> '
+            f'{description}</th><td class="milestone-amount">{allocation}</td><td>{status}</td></tr>'
+        )
+
+    schedule_url = html.escape(github_file_url(funding_path), quote=True)
+    paused_usdcx = sum(amounts[mid][0] for mid in unclaimed_paused)
+    paused_ada = sum(amounts[mid][1] for mid in unclaimed_paused)
+    paused_parts = [
+        f"{format_units(value, places)} {currency}"
+        for value, places, currency in [(paused_usdcx, 2, "USDCx"), (paused_ada, 0, "ADA")]
+        if value
+    ]
+    pause_note = (
+        f' Unclaimed funds include {" and ".join(paused_parts)} marked paused in the '
+        f'<a href="{schedule_url}">original funding record</a>.' if paused_parts else ""
+    )
+    date_note = (
+        f'Last recorded claim: <time datetime="{last_claim}">{last_claim}</time>.'
+        if last_claim else "No claims recorded."
+    )
     return (
-        '<article class="funding-figure"><p class="label">Vendor Schedule</p>'
+        '<div class="fund-box"><div class="fund-head"><h3>Milestone claims</h3>'
+        f'<strong>{summary.claimed_milestone_count} of {summary.milestone_count} milestone claims recorded</strong>'
+        '</div>'
+        + bar("USDCx", summary.allocated_usdcx, summary.claimed_usdcx, 2)
+        + bar("ADA", summary.allocated_ada, summary.claimed_ada, 0)
+        + f'<p class="fund-note">{date_note} Claimed amounts are not a measure of spending.{pause_note}</p></div>'
+        '<details class="fund-details funding-milestones" id="milestone-list">'
+        f'<summary>View all {summary.milestone_count} milestones</summary>'
+        f'<table><caption class="milestone-caption">{summary.claimed_milestone_count} claimed · '
+        f'{summary.milestone_count - summary.claimed_milestone_count} unclaimed</caption>'
+        '<thead><tr><th scope="col">Milestone</th><th scope="col">Allocated</th>'
+        '<th scope="col">Status</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table>'
+        f'<p class="fund-note">Amounts are rounded where needed. <a href="{schedule_url}">Original funding schedule</a>.</p>'
+        '</details><article class="funding-figure"><p class="label">Milestone allocation</p>'
         f'<p class="value">{format_units(summary.allocated_usdcx)} USDCx</p>'
-        f'<p class="subvalue">+ {format_units(summary.allocated_ada, 0)} ADA</p>'
-        '<p class="note">Total milestone allocation from the funding metadata.</p></article>'
-        '<article class="funding-figure"><p class="label">Claimed To Date</p>'
-        f'<p class="value">{format_units(summary.claimed_usdcx)} USDCx</p>'
-        f'<p class="subvalue">+ {format_units(summary.claimed_ada, 0)} ADA</p>'
-        f'<p class="note">{summary.claimed_milestone_count} of {summary.milestone_count} milestones claimed, '
-        'based on journal entries and their withdrawal metadata.</p></article>'
-        '<article class="funding-figure"><p class="label">Unclaimed Schedule</p>'
-        f'<p class="value">{format_units(remaining_usdcx)} USDCx</p>'
-        f'<p class="subvalue">+ {format_units(remaining_ada, 0)} ADA</p>'
-        '<p class="note">Remaining scheduled milestone amounts, including any paused milestones.</p></article>'
+        f'<p class="subvalue">+ {format_units(summary.allocated_ada, 0)} ADA</p></article>'
     )
 
 

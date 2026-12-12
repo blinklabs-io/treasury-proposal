@@ -769,6 +769,27 @@
           display: none;
         }
       }
+
+      .fund-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;list-style:none;margin:18px 0;padding:0}
+      .fund-flow li,.fund-box{background:#fff;border:1px solid #cad8e9;border-radius:10px;padding:17px;color:#112645;min-width:0}
+      .fund-note{font-size:.82rem;line-height:1.5;margin:6px 0 0;color:#4b5e75}
+      .fund-box{margin:14px 0}
+      .fund-head{display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:space-between;align-items:center;margin-bottom:14px}
+      .fund-head h3,.fund-row h4{margin:0}
+      .fund-head>strong{font-size:.84rem;border-radius:30px;background:#dfebff;color:#133f83;padding:5px 10px}
+      .fund-row{margin:12px 0 15px}
+      .fund-row h4{font-size:.84rem;margin-bottom:5px}
+      .fund-meter{height:12px;background:#dde6f4;border-radius:6px;overflow:hidden}
+      .fund-amounts{display:flex;justify-content:space-between;gap:5px 12px;flex-wrap:wrap;margin-top:6px;font-size:.82rem}
+      .fund-details{background:#e7effb;border:1px solid #cad8e9;border-radius:8px;padding:12px;margin-top:14px}
+      .fund-details summary{cursor:pointer;font-weight:750;color:#183a68}
+      @media (max-width: 760px) { .fund-flow { grid-template-columns: 1fr; } }
+      .funding-milestones{margin:0 0 14px;background:#fff;color:#112645;scroll-margin-top:150px}.funding-milestones table{border-collapse:collapse;width:100%;font-size:.84rem;margin-top:10px}.milestone-caption{text-align:left;font-size:.82rem;color:#4b5e75;margin-bottom:5px}.funding-milestones th,.funding-milestones td{text-align:left;padding:7px 6px;border-bottom:1px solid #dae4f0}.milestone-id{color:#526581;white-space:nowrap}.milestone-amount{font-variant-numeric:tabular-nums}.milestone-status{display:inline-block;font-size:.76rem;font-weight:650;color:#40536e}.milestone-status.claimed{color:#15467f;text-decoration:underline;text-underline-offset:2px}.milestone-status.paused{color:#77500f}@media(max-width:420px){.funding-milestones table{font-size:.76rem}.funding-milestones th,.funding-milestones td{padding:6px 3px}.milestone-status{font-size:.72rem}}
+      .fund-flow li { position: relative; } .fund-note a { text-decoration: underline; text-underline-offset: 2px; }
+      .fund-step-number { display: inline-block; background: #dfeaff; color: #123d83; border-radius: 50%; text-align: center; width: 23px; line-height: 23px; margin-right: 4px; }
+      .fund-meter span { display: block; background: #285eba; height: 100%; }
+      .fund-contingency { margin-top: 10px; }
+      @media (min-width: 761px) { .fund-flow { gap: 27px; } .fund-flow li:not(:last-child)::after { content: "›"; position: absolute; top: 40%; left: calc(100% + 7px); color: #345f95; font-weight: 800; font-size: 1.3rem; } }
     </style>
   </head>
   <body>
@@ -938,34 +959,35 @@
           </p>
         </div>
 
-        <div class="funding-figures" aria-label="Treasury funding figures">
-          <article class="funding-figure">
-            <p class="label">Received</p>
+        <ol class="fund-flow" aria-label="Funding flow">
+          <li class="funding-figure">
+            <p class="label"><span class="fund-step-number" aria-hidden="true">1</span> Received</p>
             <p class="value">6,900,000 ADA</p>
             <p class="note">Treasury withdrawal approved for the Dingo roadmap.</p>
-          </article>
+          </li>
 
-          <article class="funding-figure">
-            <p class="label">Kraken OTC Conversion</p>
+          <li class="funding-figure">
+            <p class="label"><span class="fund-step-number" aria-hidden="true">2</span> Kraken OTC Conversion</p>
             <p class="value">5,630,001 ADA → 1,531,360.27 USDC</p>
             <p class="note">Includes a 1 ADA test transaction plus the 5,630,000 ADA OTC trade. Recorded in the public journal.</p>
-          </article>
+          </li>
 
-          <article class="funding-figure">
-            <p class="label">Returned To Treasury Contract</p>
+          <li class="funding-figure">
+            <p class="label"><span class="fund-step-number" aria-hidden="true">3</span> Returned To Treasury Contract</p>
             <p class="value">1,531,307.86 USDCx</p>
             <p class="note">Bulk USDCx bridge used for vendor funding and treasury remainder. Separate test bridge: 99.99 USDCx.</p>
-          </article>
-        </div>
+          </li>
+        </ol>
 
-        <div class="funding-figures compact" aria-label="Smart contract funding figures">
+        <!-- GENERATED_FUNDING_SUMMARY -->
+
+        <div class="fund-contingency" aria-label="Contingency at funding">
           <article class="funding-figure">
             <p class="label">Contingency at Funding</p>
             <p class="value">2,974.53 USDCx <span class="inline-note">Remaining amount after vendor milestone funding.</span></p>
             <p class="subvalue">+ 900,001.18 ADA <span class="inline-note">Recorded when vendor milestones were funded.</span></p>
           </article>
 
-          <!-- GENERATED_FUNDING_SUMMARY -->
         </div>
 
       </div>

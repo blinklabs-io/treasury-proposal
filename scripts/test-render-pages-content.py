@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the Pages renderer through its build entry point."""
 
+import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -82,6 +84,45 @@ class PagesBuildTests(unittest.TestCase):
     def test_incomplete_latest_report_is_not_skipped(self):
         self.quarterly.write_text(self.quarterly.read_text().replace("## Summary", "## Other"))
         self.assert_build_fails("Summary")
+
+    def test_new_claim_updates_totals_bars_and_milestone_list(self):
+        def rendered():
+            result = self.build()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return (self.root / "_site/index.html").read_text()
+
+        def row(page, milestone):
+            return re.search(rf'<tr data-milestone="{milestone}">.*?</tr>', page).group()
+
+        page = rendered()
+        self.assertIn("8 of 14 milestone claims recorded", page)
+        self.assertIn('width:45.53%', page)
+        self.assertIn('695,833.33 USDCx</strong> claimed', page)
+        self.assertIn('832,500.00 USDCx</strong> unclaimed', page)
+        self.assertIn('500,000.00 USDCx marked paused', page)
+        self.assertIn('Unclaimed · Paused at funding', row(page, "M-10"))
+        self.assertIn('>Unclaimed</span>', row(page, "M-8"))
+
+        journal = self.root / "journal"
+        claim = (journal / "2026-10-16-milestone-claim.md").read_text()
+        (journal / "2026-12-11-test-claim.md").write_text(
+            claim.replace("2026-10-16", "2026-12-11"),
+        )
+        metadata = self.root / "metadata/transactions"
+        withdrawal = json.loads((metadata / "2026-10-16-milestone-claim.json").read_text())
+        withdrawal["1694"]["body"]["milestones"] = {"M-8": {"comment": "Test fixture"}}
+        (metadata / "2026-12-11-test-claim.json").write_text(json.dumps(withdrawal))
+
+        page = rendered()
+        self.assertIn("9 of 14 milestone claims recorded", page)
+        self.assertIn('width:45.80%', page)
+        self.assertIn('700,000.00 USDCx</strong> claimed', page)
+        self.assertIn('828,333.33 USDCx</strong> unclaimed', page)
+        self.assertIn('width:50.00%', page)
+        self.assertIn('Last recorded claim: <time datetime="2026-12-11">', page)
+        self.assertIn('journal/2026-12-11-test-claim.md', row(page, "M-8"))
+        self.assertIn('Unclaimed · Paused at funding', row(page, "M-10"))
+        self.assertEqual(page.count('data-milestone='), 14)
 
     def test_missing_funding_metadata_fails(self):
         for metadata in (self.root / "metadata/transactions").glob("*.json"):
